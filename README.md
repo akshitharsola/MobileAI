@@ -2,11 +2,40 @@
 
 **Turn your Android phone into a portable local AI server**
 
-> App source: [`MobileAI/`](MobileAI/) | Architecture plan: [`distributed_mobile_llm_architecture_plan.md`](distributed_mobile_llm_architecture_plan.md)
+> Localis app (MLC/LiteRT): [`MobileAI/`](MobileAI/) | Hexagon NPU app: [`MobileAI-App/`](MobileAI-App/) | Engine build: [`engine/`](engine/) | Architecture plan: [`distributed_mobile_llm_architecture_plan.md`](distributed_mobile_llm_architecture_plan.md)
 
 ---
 
 Turn your Xiaomi 14 Ultra (or any high-RAM Android device) into a portable AI inference server.
+
+## Repository Layout
+
+| Path | What it is |
+|---|---|
+| [`MobileAI/`](MobileAI/) | Localis app: MLC-LLM / LiteRT-LM inference, Telegram bot, embedded HTTP API (releases `v1.0`–`v4.3`) |
+| [`MobileAI-App/`](MobileAI-App/) | Phase 2 Milestone 1: Kotlin wrapper that runs llama.cpp `llama-server` on the Qualcomm Hexagon NPU |
+| [`engine/`](engine/) | Build recipe for the llama.cpp Hexagon/OpenCL engine bundled in `MobileAI-App` |
+| [`graphify-out/`](graphify-out/) | Knowledge graph of the code and docs (`graph.html`, `graph.json`, `GRAPH_REPORT.md`) |
+| `Mobile-AIEngine/` | Local llama.cpp clone used to build the engine (gitignored, not in the repo) |
+
+## Hexagon NPU App (`MobileAI-App`)
+
+- Foreground service launches `llama-server` and serves an OpenAI-compatible API on `127.0.0.1:8080`.
+- Defaults: Hexagon session `HTP0:0`, 99 GPU layers, context 4096, flash attention on.
+- Targets Hexagon v75, arm64-v8a, Android 10+ (minSdk 29).
+- Native libraries (`jniLibs/*.so`, about 217 MB) are not tracked. Rebuild them with [`engine/README.md`](engine/README.md).
+- Prebuilt debug APK: [release `hexagon-v0.1.0`](https://github.com/akshitharsola/MobileAI/releases/tag/hexagon-v0.1.0) (pre-release, not yet verified on-device).
+
+```bash
+cd MobileAI-App
+./gradlew assembleDebug
+# app/build/outputs/apk/debug/app-debug.apk
+```
+
+## Knowledge Graph
+
+Open `graphify-out/graph.html` in a browser, or read `graphify-out/GRAPH_REPORT.md`.
+Refresh it after code changes with `graphify update .` (code only, no API cost).
 
 ## Architecture
 
