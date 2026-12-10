@@ -11,3 +11,10 @@ Mobile-AIEngine/
 .DS_Store
 __pycache__/
 *.pyc
+
+# graphify: keep outputs, ignore cache and intermediates
+graphify-out/cache/
+graphify-out/.graphify_*
+graphify-out/cost.json
+graphify-out/manifest.json
+MobileAI-App/app/build/
