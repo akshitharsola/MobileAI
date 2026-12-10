@@ -4,8 +4,17 @@ mlc-llm/android/mlc4j/output/
 mlc-llm/android/mlc4j/build/
 mlc-llm/android/MLCChat/app/build/
 mlc-llm/android/MLCChat/dist/
+# Ignore Mobile-AIEngine (cloned llama.cpp repo + cross-compiled binaries)
+Mobile-AIEngine/
 # Keep MobileAI source
 !MobileAI/
 .DS_Store
 __pycache__/
 *.pyc
+
+# graphify: keep outputs, ignore cache and intermediates
+graphify-out/cache/
+graphify-out/.graphify_*
+graphify-out/cost.json
+graphify-out/manifest.json
+MobileAI-App/app/build/
