@@ -1,0 +1,12 @@
+*.iml
+.gradle
+/local.properties
+/.idea
+.DS_Store
+/build
+/app/build
+/captures
+.externalNativeBuild
+.cxx
+# Large compiled native binaries (kept in Mobile-AIEngine/pkg-adb or rebuilt via Phase 1)
+app/src/main/jniLibs/
