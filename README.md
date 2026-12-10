@@ -89,7 +89,7 @@ This takes 20–60 minutes depending on your machine.
 ### 2. Build MobileAI APK
 
 ```bash
-cd /Users/akshitharsola/Documents/LLM/MobileAI
+cd MobileAI   # the Localis app folder in this repo
 ./gradlew assembleDebug
 
 # APK will be at:
