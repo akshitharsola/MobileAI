@@ -92,6 +92,7 @@ fun DebugServerScreen() {
     val status by ServerStateHolder.status.collectAsState()
     val logs by ServerStateHolder.logs.collectAsState()
     val errorMessage by ServerStateHolder.errorMessage.collectAsState()
+    val activeConfig by ServerStateHolder.activeConfig.collectAsState()
 
     val modelsDir = remember { File(context.filesDir, "models").apply { mkdirs() } }
     var installedModels by remember { mutableStateOf(scanInstalledModels(context)) }
@@ -101,6 +102,19 @@ fun DebugServerScreen() {
         mutableStateOf(if (initialFile.length() > 3_200_000_000L) "HTP0:0,HTP0:1" else "HTP0:0")
     }
     var selectedHost by remember { mutableStateOf("0.0.0.0") }
+
+    LaunchedEffect(activeConfig) {
+        val cfg = activeConfig ?: return@LaunchedEffect
+        if (cfg.modelPath.isNotBlank()) {
+            modelPath = cfg.modelPath
+        }
+        if (cfg.devices.isNotBlank()) {
+            selectedDevices = cfg.devices
+        }
+        if (cfg.host.isNotBlank()) {
+            selectedHost = cfg.host
+        }
+    }
     var isCopyingModel by remember { mutableStateOf(false) }
     var copyStatusMessage by remember { mutableStateOf<String?>(null) }
 

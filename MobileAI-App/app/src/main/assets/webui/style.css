@@ -288,10 +288,9 @@ button:disabled {
 }
 
 .message {
-  max-width: 78%;
-  padding: 10px 14px;
+  max-width: 82%;
+  padding: 12px 16px;
   border-radius: 12px;
-  white-space: pre-wrap;
   word-break: break-word;
   border: 1px solid var(--border);
 }
@@ -300,6 +299,7 @@ button:disabled {
   align-self: flex-end;
   background: var(--user-bubble);
   border-color: #2c5282;
+  white-space: pre-wrap;
 }
 
 .message.assistant {
@@ -310,8 +310,133 @@ button:disabled {
 .message-meta {
   font-size: 11px;
   color: var(--text-muted);
-  margin-bottom: 4px;
+  margin-bottom: 6px;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.message-body > *:first-child {
+  margin-top: 0;
+}
+
+.message-body > *:last-child {
+  margin-bottom: 0;
+}
+
+.message-body p {
+  margin: 0 0 10px;
+}
+
+.message-body h1,
+.message-body h2,
+.message-body h3,
+.message-body h4 {
+  margin: 14px 0 8px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: #f0f6fc;
+}
+
+.message-body h1 { font-size: 1.3em; }
+.message-body h2 { font-size: 1.18em; }
+.message-body h3 { font-size: 1.08em; }
+.message-body h4 { font-size: 1em; }
+
+.message-body ul,
+.message-body ol {
+  margin: 6px 0 10px;
+  padding-left: 22px;
+}
+
+.message-body li {
+  margin: 4px 0;
+}
+
+.message-body hr {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 14px 0;
+}
+
+.message-body blockquote {
+  margin: 8px 0;
+  padding: 6px 12px;
+  border-left: 3px solid var(--accent);
+  color: var(--text-muted);
+  background: rgba(255, 255, 255, 0.03);
+  border-radius: 0 6px 6px 0;
+}
+
+.message-body code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.9em;
+  background: rgba(110, 118, 129, 0.22);
+  padding: 2px 5px;
+  border-radius: 4px;
+}
+
+.message-body pre {
+  margin: 10px 0;
+  padding: 12px;
+  background: #0b0f14;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow-x: auto;
+}
+
+.message-body pre code {
+  background: transparent;
+  padding: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  white-space: pre;
+}
+
+.message-body table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 10px 0;
+  font-size: 13.5px;
+  display: block;
+  overflow-x: auto;
+}
+
+.message-body th,
+.message-body td {
+  border: 1px solid var(--border);
+  padding: 6px 10px;
+  text-align: left;
+}
+
+.message-body th {
+  background: var(--surface-alt);
+  font-weight: 600;
+}
+
+.message-body tr:nth-child(even) td {
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.thinking-block {
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  background: rgba(139, 148, 158, 0.08);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.thinking-block summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--text-muted);
+  user-select: none;
+}
+
+.thinking-content {
+  margin-top: 8px;
+  white-space: pre-wrap;
+  line-height: 1.45;
 }
 
 .chat-composer {

@@ -309,6 +309,229 @@ async function deleteConversation(id) {
   }
 }
 
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function renderInlineMarkdown(rawLine) {
+  const codeSlots = [];
+  let text = rawLine.replace(/`([^`]+)`/g, (_m, code) => {
+    const idx = codeSlots.length;
+    codeSlots.push(`<code>${escapeHtml(code)}</code>`);
+    return `\u0000CODE${idx}\u0000`;
+  });
+
+  text = escapeHtml(text);
+  text = text.replace(/\*\*\*([^*]+)\*\*\*/g, "<strong><em>$1</em></strong>");
+  text = text.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  text = text.replace(/__([^_]+)__/g, "<strong>$1</strong>");
+  text = text.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, "$1<em>$2</em>");
+  text = text.replace(/~~([^~]+)~~/g, "<del>$1</del>");
+
+  text = text.replace(/\u0000CODE(\d+)\u0000/g, (_m, idx) => codeSlots[Number(idx)]);
+  return text;
+}
+
+function renderMarkdownBlocks(src) {
+  const codeBlocks = [];
+  let text = String(src || "").replace(/\r\n?/g, "\n");
+
+  // Extract fenced code blocks first so inner lines aren't parsed as markdown
+  text = text.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (_m, lang, code) => {
+    const idx = codeBlocks.length;
+    const cls = lang ? ` class="lang-${escapeHtml(lang)}"` : "";
+    codeBlocks.push(`<pre><code${cls}>${escapeHtml(code.replace(/\n$/, ""))}</code></pre>`);
+    return `\n\u0000BLOCK${idx}\u0000\n`;
+  });
+
+  const lines = text.split("\n");
+  const out = [];
+  let i = 0;
+
+  function isTableDivider(line) {
+    return /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(line);
+  }
+
+  function splitTableRow(line) {
+    return line
+      .trim()
+      .replace(/^\|/, "")
+      .replace(/\|$/, "")
+      .split("|")
+      .map((cell) => cell.trim());
+  }
+
+  while (i < lines.length) {
+    const line = lines[i];
+    const trimmed = line.trim();
+
+    if (!trimmed) {
+      i++;
+      continue;
+    }
+
+    const blockMatch = trimmed.match(/^\u0000BLOCK(\d+)\u0000$/);
+    if (blockMatch) {
+      out.push(codeBlocks[Number(blockMatch[1])]);
+      i++;
+      continue;
+    }
+
+    // Horizontal rule
+    if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+      out.push("<hr />");
+      i++;
+      continue;
+    }
+
+    // Heading (# .. ####)
+    const headingMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+    if (headingMatch) {
+      const level = headingMatch[1].length;
+      out.push(`<h${level}>${renderInlineMarkdown(headingMatch[2])}</h${level}>`);
+      i++;
+      continue;
+    }
+
+    // Markdown table
+    if (trimmed.includes("|") && i + 1 < lines.length && isTableDivider(lines[i + 1])) {
+      const headers = splitTableRow(lines[i]);
+      i += 2;
+      const rows = [];
+      while (i < lines.length && lines[i].trim() && lines[i].includes("|")) {
+        rows.push(splitTableRow(lines[i]));
+        i++;
+      }
+      const thead = `<thead><tr>${headers.map((h) => `<th>${renderInlineMarkdown(h)}</th>`).join("")}</tr></thead>`;
+      const tbody = rows.length
+        ? `<tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${renderInlineMarkdown(c)}</td>`).join("")}</tr>`).join("")}</tbody>`
+        : "";
+      out.push(`<table>${thead}${tbody}</table>`);
+      continue;
+    }
+
+    // Blockquote
+    if (/^>\s?/.test(trimmed)) {
+      const quoteLines = [];
+      while (i < lines.length && /^>\s?/.test(lines[i].trim())) {
+        quoteLines.push(lines[i].trim().replace(/^>\s?/, ""));
+        i++;
+      }
+      out.push(`<blockquote>${quoteLines.map(renderInlineMarkdown).join("<br />")}</blockquote>`);
+      continue;
+    }
+
+    // Unordered list
+    if (/^[-*+]\s+/.test(trimmed)) {
+      const items = [];
+      while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
+        const content = lines[i].replace(/^\s*[-*+]\s+/, "");
+        items.push(`<li>${renderInlineMarkdown(content)}</li>`);
+        i++;
+      }
+      out.push(`<ul>${items.join("")}</ul>`);
+      continue;
+    }
+
+    // Ordered list
+    if (/^\d+\.\s+/.test(trimmed)) {
+      const items = [];
+      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+        const content = lines[i].replace(/^\s*\d+\.\s+/, "");
+        items.push(`<li>${renderInlineMarkdown(content)}</li>`);
+        i++;
+      }
+      out.push(`<ol>${items.join("")}</ol>`);
+      continue;
+    }
+
+    // Paragraph (collect consecutive plain lines)
+    const paraLines = [];
+    while (
+      i < lines.length &&
+      lines[i].trim() &&
+      !/^\u0000BLOCK\d+\u0000$/.test(lines[i].trim()) &&
+      !/^(-{3,}|\*{3,}|_{3,})$/.test(lines[i].trim()) &&
+      !/^#{1,4}\s+/.test(lines[i].trim()) &&
+      !/^>\s?/.test(lines[i].trim()) &&
+      !/^\s*[-*+]\s+/.test(lines[i]) &&
+      !/^\s*\d+\.\s+/.test(lines[i])
+    ) {
+      if (lines[i].includes("|") && i + 1 < lines.length && isTableDivider(lines[i + 1])) {
+        break;
+      }
+      paraLines.push(renderInlineMarkdown(lines[i]));
+      i++;
+    }
+    if (paraLines.length > 0) {
+      out.push(`<p>${paraLines.join("<br />")}</p>`);
+    }
+  }
+
+  return out.join("\n");
+}
+
+function renderAssistantMarkdown(rawText, isStreaming = false) {
+  const input = String(rawText || "");
+  let html = "";
+  let remaining = input;
+
+  // Render completed <think>...</think> blocks as collapsible sections
+  remaining = remaining.replace(/<think>([\s\S]*?)<\/think>/gi, (_m, thought) => {
+    const cleanThought = thought.trim();
+    if (cleanThought) {
+      html += `<details class="thinking-block"><summary>Thought process</summary><div class="thinking-content">${escapeHtml(cleanThought)}</div></details>`;
+    }
+    return "";
+  });
+
+  // Handle in-progress unclosed <think> while streaming
+  const openThinkIdx = remaining.search(/<think>/i);
+  if (openThinkIdx !== -1) {
+    const before = remaining.slice(0, openThinkIdx);
+    const activeThought = remaining.slice(openThinkIdx + 7).trim();
+    if (before.trim()) {
+      html += renderMarkdownBlocks(before);
+    }
+    html += `<details class="thinking-block" open><summary>${isStreaming ? "Thinking..." : "Thought process"}</summary><div class="thinking-content">${escapeHtml(activeThought)}</div></details>`;
+    return html;
+  }
+
+  if (remaining.trim()) {
+    html += renderMarkdownBlocks(remaining);
+  }
+  return html || (isStreaming ? '<p class="empty-state">Generating...</p>' : "");
+}
+
+function buildMessageElement(msg) {
+  const div = document.createElement("div");
+  div.className = `message ${msg.role === "user" ? "user" : "assistant"}`;
+
+  const meta = document.createElement("div");
+  meta.className = "message-meta";
+  meta.textContent = msg.role === "user"
+    ? "You"
+    : msg.model
+      ? `Assistant • ${msg.model}`
+      : "Assistant";
+  div.appendChild(meta);
+
+  const body = document.createElement("div");
+  body.className = "message-body";
+  if (msg.role === "user") {
+    body.textContent = msg.content;
+  } else {
+    body.innerHTML = renderAssistantMarkdown(msg.content, false);
+  }
+  div.appendChild(body);
+  return { div, body };
+}
+
 function renderMessages() {
   els.chatMessages.innerHTML = "";
   const msgs = activeConversation && Array.isArray(activeConversation.messages)
@@ -324,22 +547,7 @@ function renderMessages() {
   }
 
   for (const msg of msgs) {
-    const div = document.createElement("div");
-    div.className = `message ${msg.role === "user" ? "user" : "assistant"}`;
-
-    const meta = document.createElement("div");
-    meta.className = "message-meta";
-    meta.textContent = msg.role === "user"
-      ? "You"
-      : msg.model
-        ? `Assistant • ${msg.model}`
-        : "Assistant";
-    div.appendChild(meta);
-
-    const body = document.createElement("div");
-    body.textContent = msg.content;
-    div.appendChild(body);
-
+    const { div } = buildMessageElement(msg);
     els.chatMessages.appendChild(div);
   }
 
@@ -385,10 +593,14 @@ async function sendMessage() {
     });
 
     // Auto carry-over: resend full stored conversation history on every turn.
+    // Strip <think>...</think> scratchpad from prior assistant turns to save context tokens.
     // Explicitly guard empty-history case so messages is never empty.
     const storedHistory = (updated.messages || []).map((m) => ({
       role: m.role,
-      content: m.content,
+      content:
+        m.role === "assistant"
+          ? String(m.content || "").replace(/<think>[\s\S]*?<\/think>/gi, "").trim() || m.content
+          : m.content,
     }));
     const fullHistory = storedHistory.length > 0
       ? storedHistory
@@ -402,7 +614,7 @@ async function sendMessage() {
       body: JSON.stringify({
         model: currentModel || "default",
         messages: fullHistory,
-        stream: false,
+        stream: true,
       }),
     });
 
@@ -425,19 +637,98 @@ async function sendMessage() {
       return;
     }
 
-    const completion = await resp.json();
-    const reply =
-      completion &&
-      completion.choices &&
-      completion.choices[0] &&
-      completion.choices[0].message &&
-      completion.choices[0].message.content
-        ? completion.choices[0].message.content.trim()
-        : "(empty response)";
+    const contentType = resp.headers.get("content-type") || "";
+    let finalReply = "";
+
+    if (resp.body && contentType.includes("text/event-stream")) {
+      const { div: liveDiv, body: liveBody } = buildMessageElement({
+        role: "assistant",
+        content: "",
+        model: currentModel || null,
+      });
+      els.chatMessages.appendChild(liveDiv);
+      els.chatMessages.scrollTop = els.chatMessages.scrollHeight;
+
+      let reasoningText = "";
+      let answerText = "";
+      let renderScheduled = false;
+
+      const composeLiveText = (streaming) => {
+        if (reasoningText && !answerText.includes("<think>")) {
+          if (streaming && !answerText) {
+            return `<think>${reasoningText}`;
+          }
+          return `<think>${reasoningText}</think>\n${answerText}`;
+        }
+        return answerText;
+      };
+
+      const scheduleRender = (streaming) => {
+        if (renderScheduled && streaming) return;
+        renderScheduled = true;
+        requestAnimationFrame(() => {
+          renderScheduled = false;
+          const nearBottom =
+            els.chatMessages.scrollHeight - els.chatMessages.scrollTop - els.chatMessages.clientHeight < 120;
+          liveBody.innerHTML = renderAssistantMarkdown(composeLiveText(streaming), streaming);
+          if (nearBottom) {
+            els.chatMessages.scrollTop = els.chatMessages.scrollHeight;
+          }
+        });
+      };
+
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder("utf-8");
+      let sseBuffer = "";
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        sseBuffer += decoder.decode(value, { stream: true });
+        const lines = sseBuffer.split("\n");
+        sseBuffer = lines.pop() || "";
+
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line.startsWith("data:")) continue;
+          const payload = line.slice(5).trim();
+          if (!payload || payload === "[DONE]") continue;
+          try {
+            const chunk = JSON.parse(payload);
+            const delta = chunk && chunk.choices && chunk.choices[0] && chunk.choices[0].delta;
+            if (!delta) continue;
+            if (typeof delta.reasoning_content === "string" && delta.reasoning_content) {
+              reasoningText += delta.reasoning_content;
+              scheduleRender(true);
+            }
+            if (typeof delta.content === "string" && delta.content) {
+              answerText += delta.content;
+              scheduleRender(true);
+            }
+          } catch (_e) {
+            // Ignore malformed SSE fragment
+          }
+        }
+      }
+
+      finalReply = composeLiveText(false).trim() || "(empty response)";
+    } else {
+      const completion = await resp.json();
+      const msgObj =
+        completion &&
+        completion.choices &&
+        completion.choices[0] &&
+        completion.choices[0].message;
+      const content = msgObj && msgObj.content ? msgObj.content.trim() : "";
+      const reasoning = msgObj && msgObj.reasoning_content ? msgObj.reasoning_content.trim() : "";
+      finalReply = reasoning
+        ? `<think>${reasoning}</think>\n${content}`.trim()
+        : content || "(empty response)";
+    }
 
     await appendMessageToStorage(activeConversation.id, {
       role: "assistant",
-      content: reply,
+      content: finalReply,
       model: currentModel || null,
     });
   } catch (err) {
