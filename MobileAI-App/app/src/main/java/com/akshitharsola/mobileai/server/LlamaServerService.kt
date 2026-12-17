@@ -127,6 +127,8 @@ class LlamaServerService : Service() {
 
             if (!isCurrentGeneration()) return@launch
 
+            val webuiDir = extractWebUiAssets()
+
             val cmd = buildList {
                 add(serverBinary.absolutePath)
                 if (config.useRouterMode) {
@@ -137,6 +139,10 @@ class LlamaServerService : Service() {
                 } else {
                     add("-m")
                     add(config.modelPath)
+                }
+                if (webuiDir != null) {
+                    add("--path")
+                    add(webuiDir.absolutePath)
                 }
                 if (config.devices.isNotBlank()) {
                     add("--device")
@@ -314,6 +320,25 @@ class LlamaServerService : Service() {
             Log.w(TAG, "Error releasing WakeLock", e)
         } finally {
             wakeLock = null
+        }
+    }
+
+    private fun extractWebUiAssets(): File? {
+        return try {
+            val destDir = File(filesDir, "webui").apply { mkdirs() }
+            val assetFiles = assets.list("webui") ?: return null
+            if (assetFiles.isEmpty()) return null
+            for (name in assetFiles) {
+                assets.open("webui/$name").use { input ->
+                    File(destDir, name).outputStream().use { output ->
+                        input.copyTo(output)
+                    }
+                }
+            }
+            destDir
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to extract webui assets", e)
+            null
         }
     }
 

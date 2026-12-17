@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MobileAI Chat</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-header">
+        <h1>MobileAI</h1>
+        <button id="new-conversation-btn" type="button">+ New Chat</button>
+      </div>
+
+      <div class="model-section">
+        <label for="model-picker">Model</label>
+        <select id="model-picker" aria-label="Select model">
+          <option value="">Loading models...</option>
+        </select>
+        <div id="active-model-meta" class="model-meta">Checking server...</div>
+      </div>
+
+      <div class="conversations-section">
+        <div class="section-label">Conversations</div>
+        <ul id="conversation-list" class="conversation-list"></ul>
+      </div>
+    </aside>
+
+    <main class="chat-main">
+      <header class="chat-header">
+        <div class="header-left">
+          <button id="sidebar-toggle-btn" class="icon-btn" type="button" aria-label="Toggle sidebar">☰</button>
+          <span id="conversation-title" class="conversation-title">New Chat</span>
+        </div>
+        <div class="header-actions">
+          <button id="summarize-btn" type="button" class="secondary-btn">Summarize</button>
+          <button id="export-btn" type="button" class="secondary-btn">Export</button>
+        </div>
+      </header>
+
+      <div id="status-banner" class="banner status-banner hidden"></div>
+      <div id="error-banner" class="banner error-banner hidden"></div>
+
+      <section id="chat-messages" class="chat-messages">
+        <div class="empty-state">Start a conversation or pick one from the sidebar.</div>
+      </section>
+
+      <footer class="chat-composer">
+        <textarea
+          id="chat-input"
+          rows="2"
+          placeholder="Message the local Hexagon NPU model... (Enter to send, Shift+Enter for newline)"
+        ></textarea>
+        <button id="send-btn" type="button">Send</button>
+      </footer>
+    </main>
+  </div>
+
+  <script src="chat.js"></script>
+</body>
+</html>
