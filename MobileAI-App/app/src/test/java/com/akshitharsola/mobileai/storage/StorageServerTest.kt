@@ -27,13 +27,28 @@ class StorageServerTest {
     private val client = OkHttpClient()
     private val gson = Gson()
 
+    private val switchedModels = mutableListOf<String>()
+
     @Before
     fun setUp() {
         tempDir = Files.createTempDirectory("storage-server-test").toFile()
         port = ServerSocket(0).use { it.localPort }
+        switchedModels.clear()
         val store = ConversationStore(tempDir)
+        val available = listOf("model-a", "model-b")
         engine = embeddedServer(Netty, port = port, host = "127.0.0.1") {
-            configureStorageModule(store)
+            configureStorageModule(
+                store = store,
+                listAvailableModels = { available },
+                switchModel = { name ->
+                    if (name in available) {
+                        switchedModels.add(name)
+                        Result.success(Unit)
+                    } else {
+                        Result.failure(IllegalArgumentException("model not found: $name"))
+                    }
+                },
+            )
         }.start(wait = false)
     }
 
@@ -91,6 +106,38 @@ class StorageServerTest {
         // GET deleted returns 404
         client.newCall(getReq).execute().use { resp ->
             assertEquals(404, resp.code)
+        }
+    }
+
+    @Test
+    fun `models available and switch endpoints return expected responses`() {
+        val baseUrl = "http://127.0.0.1:$port"
+
+        val listReq = Request.Builder().url("$baseUrl/models/available").get().build()
+        client.newCall(listReq).execute().use { resp ->
+            assertEquals(200, resp.code)
+            val body = resp.body!!.string()
+            assertTrue(body.contains("model-a"))
+            assertTrue(body.contains("model-b"))
+        }
+
+        val switchOkReq = Request.Builder()
+            .url("$baseUrl/models/switch")
+            .post("""{"model":"model-b"}""".toRequestBody("application/x-www-form-urlencoded".toMediaType()))
+            .build()
+        client.newCall(switchOkReq).execute().use { resp ->
+            assertEquals(200, resp.code)
+            assertTrue(resp.body!!.string().contains("true"))
+        }
+        assertEquals(listOf("model-b"), switchedModels)
+
+        val switchBadReq = Request.Builder()
+            .url("$baseUrl/models/switch")
+            .post("""{"model":"unknown"}""".toRequestBody("application/json".toMediaType()))
+            .build()
+        client.newCall(switchBadReq).execute().use { resp ->
+            assertEquals(400, resp.code)
+            assertTrue(resp.body!!.string().contains("model not found"))
         }
     }
 }

@@ -74,6 +74,7 @@ import com.akshitharsola.mobileai.server.LlamaServerService
 import com.akshitharsola.mobileai.server.ServerConfig
 import com.akshitharsola.mobileai.server.ServerStateHolder
 import com.akshitharsola.mobileai.server.ServerStatus
+import com.akshitharsola.mobileai.server.scanInstalledModels
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -663,15 +664,6 @@ private fun StatusBadge(status: ServerStatus) {
             )
         }
     }
-}
-
-private fun scanInstalledModels(context: Context): List<File> {
-    val internalModelsDir = File(context.filesDir, "models").apply { mkdirs() }
-    val externalModelsDir = context.getExternalFilesDir("models")?.apply { mkdirs() }
-    return listOfNotNull(internalModelsDir, externalModelsDir)
-        .flatMap { dir -> dir.listFiles()?.toList().orEmpty() }
-        .filter { it.isFile && it.name.endsWith(".gguf", ignoreCase = true) }
-        .sortedByDescending { it.length() }
 }
 
 private fun pickInitialModelPath(context: Context, models: List<File>): String {

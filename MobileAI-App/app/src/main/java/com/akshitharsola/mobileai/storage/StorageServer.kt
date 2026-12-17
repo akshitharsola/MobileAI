@@ -29,6 +29,10 @@ private data class CreateConversationRequest(
     val activeModel: String? = null,
 )
 
+private data class SwitchModelRequest(
+    val model: String? = null,
+)
+
 class StorageServer {
 
     companion object {
@@ -62,7 +66,18 @@ class StorageServer {
                 try {
                     val store = ConversationStore(File(appContext.filesDir, "conversations"))
                     val newEngine = embeddedServer(Netty, port = port, host = host) {
-                        configureStorageModule(store)
+                        configureStorageModule(
+                            store = store,
+                            listAvailableModels = { ModelSwitcher.listAvailable(appContext) },
+                            switchModel = { modelName ->
+                                ModelSwitcher.switchTo(
+                                    context = appContext,
+                                    modelName = modelName,
+                                    host = boundHost,
+                                    port = 8080,
+                                )
+                            },
+                        )
                     }
                     newEngine.start(wait = false)
                     synchronized(lifecycleLock) {
@@ -108,7 +123,11 @@ class StorageServer {
             }
         }
 
-        internal fun Application.configureStorageModule(store: ConversationStore) {
+        internal fun Application.configureStorageModule(
+            store: ConversationStore,
+            listAvailableModels: () -> List<String> = { emptyList() },
+            switchModel: (String) -> Result<Unit> = { Result.failure(IllegalStateException("Model switching not configured")) },
+        ) {
             install(ContentNegotiation) {
                 gson {
                     setPrettyPrinting()
@@ -179,6 +198,34 @@ class StorageServer {
                     } else {
                         call.respond(mapOf("deleted" to true))
                     }
+                }
+
+                get("/models/available") {
+                    call.respond(listAvailableModels())
+                }
+
+                post("/models/switch") {
+                    val raw = call.receiveText()
+                    val req = runCatching {
+                        gson.fromJson(raw, SwitchModelRequest::class.java)
+                    }.getOrNull()
+                    val modelName = req?.model?.trim().orEmpty()
+                    if (modelName.isEmpty()) {
+                        call.respond(HttpStatusCode.BadRequest, mapOf("error" to "model name is required"))
+                        return@post
+                    }
+                    val result = switchModel(modelName)
+                    result.fold(
+                        onSuccess = {
+                            call.respond(HttpStatusCode.OK, mapOf("success" to true))
+                        },
+                        onFailure = { err ->
+                            call.respond(
+                                HttpStatusCode.BadRequest,
+                                mapOf("error" to (err.message ?: "failed to switch model")),
+                            )
+                        },
+                    )
                 }
             }
         }
