@@ -449,6 +449,117 @@ async function sendMessage() {
   }
 }
 
+async function summarizeActiveConversation() {
+  if (isBusy) return;
+  if (!activeConversation || !activeConversation.messages || activeConversation.messages.length === 0) {
+    showError("Nothing to summarize yet — send at least one message first.");
+    return;
+  }
+
+  const originalTitle = activeConversation.title || "Untitled";
+  const summaryMessages = [
+    ...activeConversation.messages.map((m) => ({
+      role: m.role,
+      content: m.content,
+    })),
+    {
+      role: "user",
+      content: "Summarize this conversation concisely so it can be used as context for a different AI model.",
+    },
+  ];
+
+  showError("");
+  setBusy(true);
+  showStatus(`Summarizing "${originalTitle}" with ${currentModel || "active model"}...`);
+
+  try {
+    const resp = await fetch("/v1/chat/completions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: currentModel || "default",
+        messages: summaryMessages,
+        stream: false,
+      }),
+    });
+
+    if (!resp.ok) {
+      const rawText = await resp.text();
+      let parsed = null;
+      try {
+        parsed = JSON.parse(rawText);
+      } catch (_e) {
+        // Not JSON
+      }
+      if (isContextOverflowError(parsed, rawText)) {
+        showError(
+          "Conversation is too long to summarize in a single pass with this model's context window."
+        );
+      } else {
+        showError(`Summarize failed: ${extractErrorMessage(parsed, rawText, resp.status)}`);
+      }
+      return;
+    }
+
+    const completion = await resp.json();
+    const summaryText =
+      completion &&
+      completion.choices &&
+      completion.choices[0] &&
+      completion.choices[0].message &&
+      completion.choices[0].message.content
+        ? completion.choices[0].message.content.trim()
+        : "(empty summary)";
+
+    // Always create a NEW conversation so the original transcript is never overwritten or lost.
+    const summaryConv = await createConversation(`Summary of ${originalTitle}`);
+    await appendMessageToStorage(summaryConv.id, {
+      role: "assistant",
+      content: summaryText,
+      model: currentModel || null,
+    });
+  } catch (err) {
+    showError(`Failed to summarize conversation: ${err.message}`);
+  } finally {
+    showStatus("");
+    setBusy(false);
+  }
+}
+
+async function exportActiveConversation() {
+  if (isBusy) return;
+  if (!activeConversation) {
+    showError("Select a conversation to export.");
+    return;
+  }
+
+  showError("");
+  try {
+    const resp = await fetch(`${STORAGE_BASE}/conversations/${encodeURIComponent(activeConversation.id)}`);
+    if (!resp.ok) {
+      throw new Error(`HTTP ${resp.status}`);
+    }
+    const conversation = await resp.json();
+    const safeName = (conversation.title || "conversation")
+      .replace(/[^a-zA-Z0-9._-]+/g, "_")
+      .replace(/^_+|_+$/g, "") || "conversation";
+
+    const blob = new Blob([JSON.stringify(conversation, null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${safeName}.json`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  } catch (err) {
+    showError(`Failed to export conversation: ${err.message}`);
+  }
+}
+
 // Event bindings
 els.sidebarToggleBtn.addEventListener("click", () => {
   els.sidebar.classList.toggle("open");
@@ -471,6 +582,8 @@ els.newConversationBtn.addEventListener("click", async () => {
 });
 
 els.sendBtn.addEventListener("click", sendMessage);
+els.summarizeBtn.addEventListener("click", summarizeActiveConversation);
+els.exportBtn.addEventListener("click", exportActiveConversation);
 
 els.chatInput.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey) {
