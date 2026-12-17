@@ -75,6 +75,7 @@ import com.akshitharsola.mobileai.server.ServerConfig
 import com.akshitharsola.mobileai.server.ServerStateHolder
 import com.akshitharsola.mobileai.server.ServerStatus
 import com.akshitharsola.mobileai.server.scanInstalledModels
+import com.akshitharsola.mobileai.storage.StorageServer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -383,6 +384,7 @@ fun DebugServerScreen() {
                         onClick = {
                             if (isServerActive) {
                                 LlamaServerService.stop(context)
+                                StorageServer.stop()
                             } else {
                                 promptResult = null
                                 promptError = null
@@ -398,6 +400,7 @@ fun DebugServerScreen() {
                                     port = 8080,
                                 )
                                 LlamaServerService.start(context, config)
+                                StorageServer.start(context, host = selectedHost)
                             }
                         },
                         enabled = !isCopyingModel && modelPath.isNotBlank(),
