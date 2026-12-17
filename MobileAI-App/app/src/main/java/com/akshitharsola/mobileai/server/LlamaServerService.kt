@@ -16,6 +16,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.akshitharsola.mobileai.MainActivity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -29,6 +30,7 @@ import java.io.File
 import java.io.InputStreamReader
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 class LlamaServerService : Service() {
 
@@ -37,6 +39,7 @@ class LlamaServerService : Service() {
     private var launchJob: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private val stoppingIntentionally = AtomicBoolean(false)
+    private val launchGeneration = AtomicLong(0L)
 
     override fun onCreate() {
         super.onCreate()
@@ -84,6 +87,7 @@ class LlamaServerService : Service() {
     }
 
     private fun startServer(config: ServerConfig) {
+        val generation = launchGeneration.incrementAndGet()
         launchJob?.cancel()
         terminateProcess()
 
@@ -94,11 +98,14 @@ class LlamaServerService : Service() {
         acquireWakeLock()
 
         launchJob = serviceScope.launch {
+            fun isCurrentGeneration(): Boolean =
+                generation == launchGeneration.get() && !stoppingIntentionally.get()
+
             val nativeLibDir = applicationInfo.nativeLibraryDir
             val serverBinary = File(nativeLibDir, "libllama_server.so")
 
             if (!serverBinary.exists()) {
-                failWithError("Native server binary missing at ${serverBinary.absolutePath}")
+                if (isCurrentGeneration()) failWithError("Native server binary missing at ${serverBinary.absolutePath}")
                 return@launch
             }
             if (!serverBinary.canExecute()) {
@@ -107,16 +114,18 @@ class LlamaServerService : Service() {
             if (config.useRouterMode) {
                 val dir = File(config.modelsDir)
                 if (!dir.exists() || !dir.isDirectory) {
-                    failWithError("Models directory not found: ${dir.absolutePath}")
+                    if (isCurrentGeneration()) failWithError("Models directory not found: ${dir.absolutePath}")
                     return@launch
                 }
             } else {
                 val modelFile = File(config.modelPath)
                 if (!modelFile.exists() || !modelFile.canRead()) {
-                    failWithError("Model file not found or unreadable: ${modelFile.absolutePath}")
+                    if (isCurrentGeneration()) failWithError("Model file not found or unreadable: ${modelFile.absolutePath}")
                     return@launch
                 }
             }
+
+            if (!isCurrentGeneration()) return@launch
 
             val cmd = buildList {
                 add(serverBinary.absolutePath)
@@ -166,6 +175,10 @@ class LlamaServerService : Service() {
                 }
 
                 val process = pb.start()
+                if (!isCurrentGeneration()) {
+                    process.destroyForcibly()
+                    return@launch
+                }
                 serverProcess = process
 
                 // Stream combined stdout/stderr into ring-buffer StateFlow
@@ -179,8 +192,10 @@ class LlamaServerService : Service() {
                                 ServerStateHolder.appendLog(text)
                             }
                         }
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
-                        if (!stoppingIntentionally.get()) {
+                        if (isCurrentGeneration()) {
                             logInfo("Log stream closed: ${e.message}")
                         }
                     }
@@ -189,7 +204,7 @@ class LlamaServerService : Service() {
                 // Poll GET http://127.0.0.1:<port>/health until 200 OK
                 val pollDeadlineMs = System.currentTimeMillis() + HEALTH_TIMEOUT_MS
                 var isHealthy = false
-                while (isActive && System.currentTimeMillis() < pollDeadlineMs) {
+                while (isActive && isCurrentGeneration() && System.currentTimeMillis() < pollDeadlineMs) {
                     if (!process.isAlive) {
                         break
                     }
@@ -201,10 +216,15 @@ class LlamaServerService : Service() {
                     delay(HEALTH_POLL_INTERVAL_MS)
                 }
 
+                if (!isCurrentGeneration()) {
+                    if (process.isAlive) process.destroyForcibly()
+                    return@launch
+                }
+
                 if (!isHealthy) {
                     val exitCode = if (!process.isAlive) process.exitValue() else -1
                     logReaderJob.join()
-                    if (!stoppingIntentionally.get()) {
+                    if (isCurrentGeneration()) {
                         val reason = if (exitCode >= 0) {
                             "llama-server exited early with code $exitCode"
                         } else {
@@ -224,11 +244,13 @@ class LlamaServerService : Service() {
                 val exitCode = process.waitFor()
                 logReaderJob.join()
 
-                if (!stoppingIntentionally.get()) {
+                if (isCurrentGeneration()) {
                     failWithError("llama-server stopped unexpectedly (exit code $exitCode)")
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                if (!stoppingIntentionally.get()) {
+                if (isCurrentGeneration()) {
                     failWithError("Failed to start llama-server: ${e.message}")
                 }
             }
@@ -245,6 +267,7 @@ class LlamaServerService : Service() {
     }
 
     private fun stopServerAndSelf() {
+        launchGeneration.incrementAndGet()
         stoppingIntentionally.set(true)
         logInfo("Stopping llama-server...")
         launchJob?.cancel()
