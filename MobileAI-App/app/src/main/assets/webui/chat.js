@@ -476,34 +476,43 @@ function renderMarkdownBlocks(src) {
   return out.join("\n");
 }
 
-function renderAssistantMarkdown(rawText, isStreaming = false) {
+function splitThinkingAndAnswer(rawText) {
   const input = String(rawText || "");
-  let html = "";
-  let remaining = input;
-
-  // Render completed <think>...</think> blocks as collapsible sections
-  remaining = remaining.replace(/<think>([\s\S]*?)<\/think>/gi, (_m, thought) => {
-    const cleanThought = thought.trim();
-    if (cleanThought) {
-      html += `<details class="thinking-block"><summary>Thought process</summary><div class="thinking-content">${escapeHtml(cleanThought)}</div></details>`;
-    }
+  const thoughts = [];
+  let remaining = input.replace(/<think>([\s\S]*?)<\/think>/gi, (_m, thought) => {
+    const clean = thought.trim();
+    if (clean) thoughts.push(clean);
     return "";
   });
 
-  // Handle in-progress unclosed <think> while streaming
+  let thinkingInProgress = false;
   const openThinkIdx = remaining.search(/<think>/i);
   if (openThinkIdx !== -1) {
-    const before = remaining.slice(0, openThinkIdx);
+    thinkingInProgress = true;
     const activeThought = remaining.slice(openThinkIdx + 7).trim();
-    if (before.trim()) {
-      html += renderMarkdownBlocks(before);
-    }
-    html += `<details class="thinking-block" open><summary>${isStreaming ? "Thinking..." : "Thought process"}</summary><div class="thinking-content">${escapeHtml(activeThought)}</div></details>`;
-    return html;
+    if (activeThought) thoughts.push(activeThought);
+    remaining = remaining.slice(0, openThinkIdx);
   }
 
-  if (remaining.trim()) {
-    html += renderMarkdownBlocks(remaining);
+  return {
+    thinking: thoughts.join("\n\n"),
+    answer: remaining,
+    thinkingInProgress,
+  };
+}
+
+function renderAssistantMarkdown(rawText, isStreaming = false) {
+  const { thinking, answer, thinkingInProgress } = splitThinkingAndAnswer(rawText);
+  let html = "";
+
+  if (thinking) {
+    const openAttr = thinkingInProgress ? " open" : "";
+    const label = thinkingInProgress && isStreaming ? "Thinking..." : "Thought process";
+    html += `<details class="thinking-block"${openAttr}><summary>${label}</summary><div class="thinking-content">${escapeHtml(thinking)}</div></details>`;
+  }
+
+  if (answer.trim()) {
+    html += renderMarkdownBlocks(answer);
   }
   return html || (isStreaming ? '<p class="empty-state">Generating...</p>' : "");
 }
@@ -639,6 +648,7 @@ async function sendMessage() {
 
     const contentType = resp.headers.get("content-type") || "";
     let finalReply = "";
+    let preserveThinkingOpen = null;
 
     if (resp.body && contentType.includes("text/event-stream")) {
       const { div: liveDiv, body: liveBody } = buildMessageElement({
@@ -646,6 +656,33 @@ async function sendMessage() {
         content: "",
         model: currentModel || null,
       });
+      liveBody.innerHTML = "";
+
+      // Persistent DOM nodes so user toggling <details> is never overwritten by incoming tokens
+      const thinkingDetails = document.createElement("details");
+      thinkingDetails.className = "thinking-block";
+      thinkingDetails.style.display = "none";
+      const thinkingSummary = document.createElement("summary");
+      thinkingSummary.textContent = "Thinking...";
+      const thinkingContent = document.createElement("div");
+      thinkingContent.className = "thinking-content";
+      thinkingDetails.appendChild(thinkingSummary);
+      thinkingDetails.appendChild(thinkingContent);
+
+      const answerContainer = document.createElement("div");
+      answerContainer.className = "answer-content";
+      answerContainer.innerHTML = '<p class="empty-state">Generating...</p>';
+
+      liveBody.appendChild(thinkingDetails);
+      liveBody.appendChild(answerContainer);
+
+      let userToggledThinking = false;
+      let autoOpenedThinking = false;
+      let autoCollapsedThinking = false;
+      thinkingSummary.addEventListener("click", () => {
+        userToggledThinking = true;
+      });
+
       els.chatMessages.appendChild(liveDiv);
       els.chatMessages.scrollTop = els.chatMessages.scrollHeight;
 
@@ -663,17 +700,50 @@ async function sendMessage() {
         return answerText;
       };
 
+      const renderLive = (streaming) => {
+        const nearBottom =
+          els.chatMessages.scrollHeight - els.chatMessages.scrollTop - els.chatMessages.clientHeight < 120;
+        const { thinking, answer, thinkingInProgress } = splitThinkingAndAnswer(
+          composeLiveText(streaming)
+        );
+
+        if (thinking) {
+          thinkingDetails.style.display = "";
+          thinkingContent.textContent = thinking;
+          thinkingSummary.textContent = thinkingInProgress && streaming ? "Thinking..." : "Thought process";
+          if (!autoOpenedThinking) {
+            autoOpenedThinking = true;
+            if (!userToggledThinking) {
+              thinkingDetails.open = true;
+            }
+          }
+          if (!thinkingInProgress && !autoCollapsedThinking) {
+            autoCollapsedThinking = true;
+            if (!userToggledThinking) {
+              thinkingDetails.open = false;
+            }
+          }
+        }
+
+        if (answer.trim()) {
+          answerContainer.innerHTML = renderMarkdownBlocks(answer);
+        } else if (!thinking && streaming) {
+          answerContainer.innerHTML = '<p class="empty-state">Generating...</p>';
+        } else {
+          answerContainer.innerHTML = "";
+        }
+
+        if (nearBottom) {
+          els.chatMessages.scrollTop = els.chatMessages.scrollHeight;
+        }
+      };
+
       const scheduleRender = (streaming) => {
         if (renderScheduled && streaming) return;
         renderScheduled = true;
         requestAnimationFrame(() => {
           renderScheduled = false;
-          const nearBottom =
-            els.chatMessages.scrollHeight - els.chatMessages.scrollTop - els.chatMessages.clientHeight < 120;
-          liveBody.innerHTML = renderAssistantMarkdown(composeLiveText(streaming), streaming);
-          if (nearBottom) {
-            els.chatMessages.scrollTop = els.chatMessages.scrollHeight;
-          }
+          renderLive(streaming);
         });
       };
 
@@ -711,6 +781,9 @@ async function sendMessage() {
         }
       }
 
+      if (userToggledThinking && autoOpenedThinking) {
+        preserveThinkingOpen = thinkingDetails.open;
+      }
       finalReply = composeLiveText(false).trim() || "(empty response)";
     } else {
       const completion = await resp.json();
@@ -731,6 +804,13 @@ async function sendMessage() {
       content: finalReply,
       model: currentModel || null,
     });
+
+    if (preserveThinkingOpen !== null) {
+      const lastMsgDetails = els.chatMessages.querySelector(".message.assistant:last-child details.thinking-block");
+      if (lastMsgDetails) {
+        lastMsgDetails.open = preserveThinkingOpen;
+      }
+    }
   } catch (err) {
     showError(`Failed to send message: ${err.message}`);
   } finally {
